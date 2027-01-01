@@ -6,3 +6,5 @@ license.workspace = true
 
 [dependencies]
 termium-memory = { path = "../termium-memory" }
+termium-core = { path = "../termium-core" }
+heapless.workspace = true

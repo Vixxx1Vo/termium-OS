@@ -1,6 +1,6 @@
 use std::env;
-use termium_core::TINY_RAM_LIMIT;
-use termium_linux::{KernelApi, ProcSysKernel};
+use termium_core::{lex_shell, parse_pipeline, TINY_RAM_LIMIT};
+use termium_linux::{execute_pipeline, KernelApi, PipelineExecution, ProcSysKernel};
 use termium_memory::TinyArena;
 
 fn main() {
@@ -9,6 +9,7 @@ fn main() {
         "tfetch" | "fastfetch" => tfetch(),
         "memstat" => memstat(),
         "kernel" => kernel_info(),
+        "exec" => exec_command(args.collect()),
         "beep" => {
             let hz = args.next().and_then(|v| v.parse::<u32>().ok()).unwrap_or(440);
             let ms = args.next().and_then(|v| v.parse::<u32>().ok()).unwrap_or(200);
@@ -20,7 +21,7 @@ fn main() {
         }
         other => {
             eprintln!("unknown command: {other}");
-            eprintln!("commands: tfetch, memstat, kernel, beep");
+            eprintln!("commands: tfetch, memstat, kernel, exec, beep");
             std::process::exit(2);
         }
     }
@@ -70,5 +71,44 @@ fn kernel_info() {
     match kernel.network_interfaces() {
         Ok(interfaces) => println!("network interfaces: {}", interfaces.join(", ")),
         Err(error) => eprintln!("network interfaces unavailable: {error}"),
+    }
+}
+
+fn exec_command(arguments: Vec<String>) {
+    if arguments.is_empty() {
+        eprintln!("usage: termium exec '<command> [| command] [< input] [> output] [&]'");
+        std::process::exit(2);
+    }
+    let input = arguments.join(" ");
+    let tokens = match lex_shell(&input) {
+        Ok(tokens) => tokens,
+        Err(error) => {
+            eprintln!("shell parse error: {error:?}");
+            std::process::exit(2);
+        }
+    };
+    let pipeline = match parse_pipeline(&tokens) {
+        Ok(pipeline) => pipeline,
+        Err(error) => {
+            eprintln!("pipeline error: {error:?}");
+            std::process::exit(2);
+        }
+    };
+    match execute_pipeline(&pipeline) {
+        Ok(PipelineExecution::Foreground(statuses)) => {
+            if let Some(status) = statuses.last() {
+                if !status.success() {
+                    std::process::exit(status.code().unwrap_or(1));
+                }
+            }
+        }
+        Ok(PipelineExecution::Background(children)) => {
+            let pids = children.iter().map(|child| child.id().to_string()).collect::<Vec<_>>();
+            println!("started background pipeline: {}", pids.join(", "));
+        }
+        Err(error) => {
+            eprintln!("execution failed: {error}");
+            std::process::exit(1);
+        }
     }
 }

@@ -103,3 +103,87 @@ mod tests {
         assert_eq!(result.unwrap_err().kind(), io::ErrorKind::InvalidInput);
     }
 }
+
+use std::fs::File;
+use std::process::{Child, Command, ExitStatus, Stdio};
+use termium_core::{Pipeline, SimpleCommand};
+
+pub enum PipelineExecution {
+    Foreground(Vec<ExitStatus>),
+    Background(Vec<Child>),
+}
+
+/// Spawn a parsed pipeline without invoking a shell. Arguments are passed directly to exec,
+/// so metacharacters cannot trigger shell expansion or command substitution.
+pub fn execute_pipeline(pipeline: &Pipeline) -> io::Result<PipelineExecution> {
+    let mut children: Vec<Child> = Vec::with_capacity(pipeline.commands.len());
+
+    for (index, stage) in pipeline.commands.iter().enumerate() {
+        let is_first = index == 0;
+        let is_last = index + 1 == pipeline.commands.len();
+        let program = stage.program().ok_or_else(|| {
+            io::Error::new(io::ErrorKind::InvalidInput, "pipeline stage has no program")
+        })?;
+
+        let mut command = Command::new(program);
+        for argument in stage.args.iter().skip(1) {
+            command.arg(argument);
+        }
+
+        if is_first {
+            if let Some(path) = &stage.stdin {
+                command.stdin(Stdio::from(File::open(path.as_str())?));
+            }
+        } else {
+            let previous = children.last_mut().ok_or_else(|| {
+                io::Error::new(io::ErrorKind::InvalidInput, "missing previous pipeline process")
+            })?;
+            let stdout = previous.stdout.take().ok_or_else(|| {
+                io::Error::new(io::ErrorKind::BrokenPipe, "previous process has no piped stdout")
+            })?;
+            command.stdin(Stdio::from(stdout));
+        }
+
+        if is_last {
+            if let Some(path) = &stage.stdout {
+                command.stdout(Stdio::from(File::create(path.as_str())?));
+            }
+        } else {
+            command.stdout(Stdio::piped());
+        }
+
+        children.push(command.spawn()?);
+    }
+
+    if pipeline.background {
+        Ok(PipelineExecution::Background(children))
+    } else {
+        let mut statuses = Vec::with_capacity(children.len());
+        for mut child in children {
+            statuses.push(child.wait()?);
+        }
+        Ok(PipelineExecution::Foreground(statuses))
+    }
+}
+
+pub fn wait_background(mut children: Vec<Child>) -> io::Result<Vec<ExitStatus>> {
+    let mut statuses = Vec::with_capacity(children.len());
+    for child in &mut children {
+        statuses.push(child.wait()?);
+    }
+    Ok(statuses)
+}
+
+/// Utility for callers that construct commands programmatically.
+pub fn simple_command(program: &str, arguments: &[&str]) -> io::Result<SimpleCommand> {
+    let mut args = heapless::Vec::new();
+    let mut first = heapless::String::new();
+    first.push_str(program).map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "program name too long"))?;
+    args.push(first).map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "too many arguments"))?;
+    for argument in arguments {
+        let mut value = heapless::String::new();
+        value.push_str(argument).map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "argument too long"))?;
+        args.push(value).map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "too many arguments"))?;
+    }
+    Ok(SimpleCommand { args, stdin: None, stdout: None })
+}
