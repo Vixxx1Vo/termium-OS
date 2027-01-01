@@ -17,6 +17,7 @@ pub enum ParseError {
     DuplicateRedirect,
     EmptyPipelineSegment,
     BackgroundNotFinal,
+    InvalidRedirectPosition,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -163,7 +164,7 @@ pub fn parse_pipeline(tokens: &[ShellToken]) -> Result<Pipeline, ParseError> {
                 index += 1;
             }
             ShellToken::InputRedirect | ShellToken::OutputRedirect => {
-                let is_input = matches!(tokens[index], ShellToken::InputRedirect);
+                let is_input = matches!(&tokens[index], ShellToken::InputRedirect);
                 let target = tokens.get(index + 1).ok_or(ParseError::MissingRedirectTarget)?;
                 let ShellToken::Word(target) = target else {
                     return Err(ParseError::MissingRedirectTarget);
@@ -180,6 +181,9 @@ pub fn parse_pipeline(tokens: &[ShellToken]) -> Result<Pipeline, ParseError> {
             ShellToken::Pipe => {
                 if command.args.is_empty() {
                     return Err(ParseError::EmptyPipelineSegment);
+                }
+                if command.stdout.is_some() {
+                    return Err(ParseError::InvalidRedirectPosition);
                 }
                 pipeline.commands.push(command).map_err(|_| ParseError::TooManyShellTokens)?;
                 command = SimpleCommand {
@@ -201,6 +205,9 @@ pub fn parse_pipeline(tokens: &[ShellToken]) -> Result<Pipeline, ParseError> {
 
     if command.args.is_empty() {
         return Err(ParseError::EmptyPipelineSegment);
+    }
+    if !pipeline.commands.is_empty() && command.stdin.is_some() {
+        return Err(ParseError::InvalidRedirectPosition);
     }
     pipeline.commands.push(command).map_err(|_| ParseError::TooManyShellTokens)?;
     Ok(pipeline)
@@ -266,5 +273,13 @@ mod tests {
     fn rejects_missing_redirect_target() {
         let tokens = lex_shell("cat > | tfetch").unwrap();
         assert_eq!(parse_pipeline(&tokens), Err(ParseError::MissingRedirectTarget));
+    }
+
+    #[test]
+    fn rejects_redirects_on_wrong_pipeline_stage() {
+        let input_redirect = lex_shell("cat | wc < input").unwrap();
+        assert_eq!(parse_pipeline(&input_redirect), Err(ParseError::InvalidRedirectPosition));
+        let output_redirect = lex_shell("cat > output | wc").unwrap();
+        assert_eq!(parse_pipeline(&output_redirect), Err(ParseError::InvalidRedirectPosition));
     }
 }
