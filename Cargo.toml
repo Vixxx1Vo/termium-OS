@@ -1,0 +1,13 @@
+[workspace]
+resolver = "2"
+members = ["crates/termium-core", "crates/termium-cli", "crates/tpkg", "crates/termium-hal", "crates/termium-memory"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+authors = ["termium-OS contributors"]
+
+[workspace.dependencies]
+heapless = { version = "0.8", default-features = false }
+sha2 = { version = "0.10", default-features = false }

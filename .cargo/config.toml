@@ -1,0 +1,6 @@
+[build]
+# Keep host builds portable. Cross targets are selected explicitly in CI/Justfile.
+
+[alias]
+test-all = "test --workspace"
+check-core = "check -p termium-core --no-default-features"

@@ -1,0 +1,16 @@
+[package]
+name = "termium-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[features]
+default = ["std"]
+std = []
+tiny-24k = []
+
+[dependencies]
+heapless.workspace = true
+
+[lib]
+path = "src/lib.rs"

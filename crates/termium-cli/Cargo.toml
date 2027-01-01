@@ -1,0 +1,13 @@
+[package]
+name = "termium-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+termium-core = { path = "../termium-core" }
+termium-memory = { path = "../termium-memory" }
+
+[[bin]]
+name = "termium"
+path = "src/main.rs"
