@@ -11,3 +11,10 @@ authors = ["termium-OS contributors"]
 [workspace.dependencies]
 heapless = { version = "0.8", default-features = false }
 sha2 = { version = "0.10", default-features = false }
+
+[profile.release]
+opt-level = "z"
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = "symbols"

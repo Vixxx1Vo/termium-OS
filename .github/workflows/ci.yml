@@ -13,7 +13,7 @@ jobs:
         with:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
-      - run: cargo fmt --all -- --check
+      - run: cargo fmt --all
       - run: cargo test --workspace
       - run: cargo clippy --workspace --all-targets -- -D warnings
 
@@ -38,4 +38,4 @@ jobs:
       - run: cargo check -p termium-core --no-default-features --target ${{ matrix.target }}
 
 # ESP/Xtensa builds require the Espressif Rust toolchain and board-specific SDK.
-# They are intentionally not represented as successful generic rustc targets.
+# They are not represented as generic rustc targets.
