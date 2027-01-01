@@ -13,6 +13,10 @@ pub enum ParseError {
     UnterminatedQuote,
     InvalidEscape,
     TooManyShellTokens,
+    MissingRedirectTarget,
+    DuplicateRedirect,
+    EmptyPipelineSegment,
+    BackgroundNotFinal,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -112,6 +116,96 @@ pub fn lex_shell(input: &str) -> Result<heapless::Vec<ShellToken, MAX_SHELL_TOKE
     Ok(out)
 }
 
+pub const MAX_PIPE_COMMANDS: usize = 4;
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct SimpleCommand {
+    pub args: heapless::Vec<heapless::String<MAX_TOKEN>, MAX_ARGS>,
+    pub stdin: Option<heapless::String<MAX_TOKEN>>,
+    pub stdout: Option<heapless::String<MAX_TOKEN>>,
+}
+
+impl SimpleCommand {
+    pub fn program(&self) -> Option<&str> {
+        self.args.first().map(|arg| arg.as_str())
+    }
+
+    pub fn arg(&self, index: usize) -> Option<&str> {
+        self.args.get(index).map(|arg| arg.as_str())
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Pipeline {
+    pub commands: heapless::Vec<SimpleCommand, MAX_PIPE_COMMANDS>,
+    pub background: bool,
+}
+
+/// Parse lexer output into a bounded pipeline. This builds a plan only; execution is platform-specific.
+pub fn parse_pipeline(tokens: &[ShellToken]) -> Result<Pipeline, ParseError> {
+    let mut pipeline = Pipeline {
+        commands: heapless::Vec::new(),
+        background: false,
+    };
+    let mut command = SimpleCommand {
+        args: heapless::Vec::new(),
+        stdin: None,
+        stdout: None,
+    };
+    let mut index = 0;
+
+    while index < tokens.len() {
+        match &tokens[index] {
+            ShellToken::Word(word) => {
+                let mut copy = heapless::String::new();
+                copy.push_str(word).map_err(|_| ParseError::TokenTooLong)?;
+                command.args.push(copy).map_err(|_| ParseError::TooManyArguments)?;
+                index += 1;
+            }
+            ShellToken::InputRedirect | ShellToken::OutputRedirect => {
+                let is_input = matches!(tokens[index], ShellToken::InputRedirect);
+                let target = tokens.get(index + 1).ok_or(ParseError::MissingRedirectTarget)?;
+                let ShellToken::Word(target) = target else {
+                    return Err(ParseError::MissingRedirectTarget);
+                };
+                let mut copy = heapless::String::new();
+                copy.push_str(target).map_err(|_| ParseError::TokenTooLong)?;
+                let slot = if is_input { &mut command.stdin } else { &mut command.stdout };
+                if slot.is_some() {
+                    return Err(ParseError::DuplicateRedirect);
+                }
+                *slot = Some(copy);
+                index += 2;
+            }
+            ShellToken::Pipe => {
+                if command.args.is_empty() {
+                    return Err(ParseError::EmptyPipelineSegment);
+                }
+                pipeline.commands.push(command).map_err(|_| ParseError::TooManyShellTokens)?;
+                command = SimpleCommand {
+                    args: heapless::Vec::new(),
+                    stdin: None,
+                    stdout: None,
+                };
+                index += 1;
+            }
+            ShellToken::Background => {
+                if index + 1 != tokens.len() {
+                    return Err(ParseError::BackgroundNotFinal);
+                }
+                pipeline.background = true;
+                index += 1;
+            }
+        }
+    }
+
+    if command.args.is_empty() {
+        return Err(ParseError::EmptyPipelineSegment);
+    }
+    pipeline.commands.push(command).map_err(|_| ParseError::TooManyShellTokens)?;
+    Ok(pipeline)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -148,5 +242,29 @@ mod tests {
     #[test]
     fn rejects_unterminated_quotes() {
         assert_eq!(lex_shell("echo 'oops"), Err(ParseError::UnterminatedQuote));
+    }
+
+    #[test]
+    fn parses_bounded_pipeline_and_redirections() {
+        let tokens = lex_shell("cat < input | tfetch > output &").unwrap();
+        let pipeline = parse_pipeline(&tokens).unwrap();
+        assert_eq!(pipeline.commands.len(), 2);
+        assert_eq!(pipeline.commands[0].program(), Some("cat"));
+        assert_eq!(pipeline.commands[0].stdin.as_deref(), Some("input"));
+        assert_eq!(pipeline.commands[1].program(), Some("tfetch"));
+        assert_eq!(pipeline.commands[1].stdout.as_deref(), Some("output"));
+        assert!(pipeline.background);
+    }
+
+    #[test]
+    fn rejects_background_operator_in_the_middle() {
+        let tokens = lex_shell("sleep 1 & tfetch").unwrap();
+        assert_eq!(parse_pipeline(&tokens), Err(ParseError::BackgroundNotFinal));
+    }
+
+    #[test]
+    fn rejects_missing_redirect_target() {
+        let tokens = lex_shell("cat > | tfetch").unwrap();
+        assert_eq!(parse_pipeline(&tokens), Err(ParseError::MissingRedirectTarget));
     }
 }
