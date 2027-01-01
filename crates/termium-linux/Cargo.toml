@@ -1,0 +1,8 @@
+[package]
+name = "termium-linux"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+termium-memory = { path = "../termium-memory" }

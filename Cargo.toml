@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/termium-core", "crates/termium-cli", "crates/tpkg", "crates/termium-hal", "crates/termium-memory"]
+members = ["crates/termium-core", "crates/termium-cli", "crates/tpkg", "crates/termium-hal", "crates/termium-memory", "crates/termium-linux"]
 
 [workspace.package]
 version = "0.1.0"

@@ -17,8 +17,9 @@ Rust-based CLI operating-system project with two separate execution domains:
 
 ## Workspace
 
-- `termium-core`: fixed-capacity parser and command representation.
-- `termium-cli`: host CLI prototype (`tfetch`, `memstat`, `beep` validation).
+- `termium-core`: fixed-capacity parser and command representation plus a small allocation-free shell lexer.
+- `termium-cli`: host CLI prototype (`tfetch`, `memstat`, `kernel`, `beep` validation).
+- `termium-linux`: safe procfs/sysfs adapter behind a `KernelApi` trait.
 - `tpkg`: architecture-aware repository selection and streaming SHA-256 verification.
 - `termium-hal`: small platform-neutral peripheral traits.
 - `termium-memory`: 24 KiB arena accounting and Linux pressure policy model.
@@ -29,6 +30,7 @@ Rust-based CLI operating-system project with two separate execution domains:
 cargo test --workspace
 cargo run -p termium-cli -- tfetch
 cargo run -p termium-cli -- memstat
+cargo run -p termium-cli -- kernel
 just test
 ```
 
