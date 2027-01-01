@@ -3,12 +3,16 @@
 pub const TINY_RAM_LIMIT: usize = 24 * 1024;
 pub const MAX_ARGS: usize = 8;
 pub const MAX_TOKEN: usize = 48;
+pub const MAX_SHELL_TOKENS: usize = 16;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ParseError {
     TooManyArguments,
     TokenTooLong,
     EmptyCommand,
+    UnterminatedQuote,
+    InvalidEscape,
+    TooManyShellTokens,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -20,34 +24,92 @@ impl CommandLine {
     pub fn parse(input: &str) -> Result<Self, ParseError> {
         let mut args = heapless::Vec::new();
         for word in input.split_ascii_whitespace() {
-            if word.is_empty() {
-                continue;
-            }
+            if word.is_empty() { continue; }
             let mut token = heapless::String::new();
             token.push_str(word).map_err(|_| ParseError::TokenTooLong)?;
             args.push(token).map_err(|_| ParseError::TooManyArguments)?;
         }
-        if args.is_empty() {
-            return Err(ParseError::EmptyCommand);
-        }
+        if args.is_empty() { return Err(ParseError::EmptyCommand); }
         Ok(Self { args })
     }
 
-    pub fn command(&self) -> &str {
-        self.args[0].as_str()
+    pub fn command(&self) -> &str { self.args[0].as_str() }
+    pub fn arg(&self, index: usize) -> Option<&str> { self.args.get(index).map(|s| s.as_str()) }
+    pub fn len(&self) -> usize { self.args.len() }
+    pub fn is_empty(&self) -> bool { self.args.is_empty() }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum ShellToken {
+    Word(heapless::String<MAX_TOKEN>),
+    Pipe,
+    InputRedirect,
+    OutputRedirect,
+    Background,
+}
+
+/// Allocation-free lexer for a deliberately small shell grammar.
+/// Expansion, globbing, command substitution and environment variables are not implemented.
+pub fn lex_shell(input: &str) -> Result<heapless::Vec<ShellToken, MAX_SHELL_TOKENS>, ParseError> {
+    let mut out = heapless::Vec::new();
+    let mut word = heapless::String::<MAX_TOKEN>::new();
+    let mut quote: Option<char> = None;
+    let mut chars = input.chars().peekable();
+    let mut started = false;
+
+    while let Some(ch) = chars.next() {
+        if let Some(q) = quote {
+            if ch == q {
+                quote = None;
+            } else if ch == '\\' && q == '"' {
+                let escaped = chars.next().ok_or(ParseError::InvalidEscape)?;
+                word.push(escaped).map_err(|_| ParseError::TokenTooLong)?;
+            } else {
+                word.push(ch).map_err(|_| ParseError::TokenTooLong)?;
+            }
+            started = true;
+            continue;
+        }
+
+        match ch {
+            '\'' | '"' => { quote = Some(ch); started = true; }
+            '\\' => {
+                let escaped = chars.next().ok_or(ParseError::InvalidEscape)?;
+                word.push(escaped).map_err(|_| ParseError::TokenTooLong)?;
+                started = true;
+            }
+            ' ' | '\t' | '\n' if started => {
+                out.push(ShellToken::Word(core::mem::take(&mut word))).map_err(|_| ParseError::TooManyShellTokens)?;
+                started = false;
+            }
+            ' ' | '\t' | '\n' => {}
+            '|' | '<' | '>' | '&' => {
+                if started {
+                    out.push(ShellToken::Word(core::mem::take(&mut word))).map_err(|_| ParseError::TooManyShellTokens)?;
+                    started = false;
+                }
+                let token = match ch {
+                    '|' => ShellToken::Pipe,
+                    '<' => ShellToken::InputRedirect,
+                    '>' => ShellToken::OutputRedirect,
+                    '&' => ShellToken::Background,
+                    _ => unreachable!(),
+                };
+                out.push(token).map_err(|_| ParseError::TooManyShellTokens)?;
+            }
+            _ => {
+                word.push(ch).map_err(|_| ParseError::TokenTooLong)?;
+                started = true;
+            }
+        }
     }
 
-    pub fn arg(&self, index: usize) -> Option<&str> {
-        self.args.get(index).map(|s| s.as_str())
+    if quote.is_some() { return Err(ParseError::UnterminatedQuote); }
+    if started {
+        out.push(ShellToken::Word(word)).map_err(|_| ParseError::TooManyShellTokens)?;
     }
-
-    pub fn len(&self) -> usize {
-        self.args.len()
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.args.is_empty()
-    }
+    if out.is_empty() { return Err(ParseError::EmptyCommand); }
+    Ok(out)
 }
 
 #[cfg(test)]
@@ -65,5 +127,26 @@ mod tests {
     #[test]
     fn rejects_empty_input() {
         assert_eq!(CommandLine::parse("  "), Err(ParseError::EmptyCommand));
+    }
+
+    #[test]
+    fn lexes_pipes_and_redirections() {
+        let tokens = lex_shell("cat < input | tfetch > output &").unwrap();
+        assert_eq!(tokens.len(), 7);
+        assert_eq!(tokens[1], ShellToken::InputRedirect);
+        assert_eq!(tokens[3], ShellToken::Pipe);
+        assert_eq!(tokens[5], ShellToken::OutputRedirect);
+        assert_eq!(tokens[6], ShellToken::Background);
+    }
+
+    #[test]
+    fn keeps_quoted_words_together() {
+        let tokens = lex_shell("echo \"hello world\"").unwrap();
+        assert_eq!(tokens[1], ShellToken::Word(heapless::String::try_from("hello world").unwrap()));
+    }
+
+    #[test]
+    fn rejects_unterminated_quotes() {
+        assert_eq!(lex_shell("echo 'oops"), Err(ParseError::UnterminatedQuote));
     }
 }

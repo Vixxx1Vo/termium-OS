@@ -1,0 +1,28 @@
+# Replace example.invalid endpoints with HTTPS repositories you control.
+# Each target has an independent endpoint so package sets cannot be mixed accidentally.
+[i686]
+base_url = "https://packages.example.invalid/i686"
+
+[x86_64]
+base_url = "https://packages.example.invalid/x86_64"
+
+[x32]
+base_url = "https://packages.example.invalid/x32"
+
+[armv7]
+base_url = "https://packages.example.invalid/armv7"
+
+[aarch64]
+base_url = "https://packages.example.invalid/aarch64"
+
+[riscv32]
+base_url = "https://packages.example.invalid/riscv32"
+
+[riscv64]
+base_url = "https://packages.example.invalid/riscv64"
+
+[esp_xtensa]
+base_url = "https://packages.example.invalid/esp/xtensa"
+
+[esp_riscv]
+base_url = "https://packages.example.invalid/esp/riscv"
